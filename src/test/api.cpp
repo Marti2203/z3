@@ -956,6 +956,33 @@ static void test_nary_probe() {
     Z3_del_context(ctx);
 }
 
+// An extract index of 4294967295 is stored as the int parameter -1. A low
+// index of -1 used to pass the low <= high check, giving a term of the wrong
+// width that crashed later (#11891).
+static void test_extract_negative_low() {
+    Z3_config cfg = Z3_mk_config();
+    Z3_context ctx = Z3_mk_context(cfg);
+    Z3_del_config(cfg);
+    Z3_set_error_handler(ctx, [](Z3_context, Z3_error_code) {});
+
+    Z3_ast x = Z3_mk_const(ctx, Z3_mk_string_symbol(ctx, "x"), Z3_mk_bv_sort(ctx, 8));
+    ENSURE(Z3_mk_extract(ctx, 3, 0xFFFFFFFFu, x) == nullptr);
+    ENSURE(Z3_get_error_code(ctx) != Z3_OK);
+    ENSURE(Z3_mk_extract(ctx, 0xFFFFFFFFu, 0xFFFFFFFEu, x) == nullptr);
+    ENSURE(Z3_get_error_code(ctx) != Z3_OK);
+
+    Z3_ast e = Z3_mk_extract(ctx, 3, 0, x);
+    ENSURE(e != nullptr && Z3_get_error_code(ctx) == Z3_OK);
+    ENSURE(Z3_get_bv_sort_size(ctx, Z3_get_sort(ctx, e)) == 4);
+
+    Z3_ast_vector v = Z3_parse_smtlib2_string(ctx,
+        "(declare-const y (_ BitVec 8))"
+        "(assert (= ((_ extract 3 4294967295) y) #b10101))", 0, nullptr, nullptr, 0, nullptr, nullptr);
+    (void)v;
+    ENSURE(Z3_get_error_code(ctx) != Z3_OK);
+    Z3_del_context(ctx);
+}
+
 void tst_api() {
     test_eq2bv_recursive_definitions();
     test_dt2bv_under_qf_dt();
@@ -979,6 +1006,7 @@ void tst_api() {
     test_apply_result_nonempty_subgoal_bounds();
     test_query_constructor_num_fields();
     test_zero_frequency_params();
+    test_extract_negative_low();
     test_nary_probe();
 }
 
