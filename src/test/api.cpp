@@ -8,6 +8,9 @@ Copyright (c) 2015 Microsoft Corporation
 #include "api/z3_private.h"
 #include "cmd_context/cmd_context.h"
 #include "parsers/smt2/smt2parser.h"
+#include "ast/reg_decl_plugins.h"
+#include "opt/opt_context.h"
+#include "opt/opt_parse.h"
 #include <iostream>
 #include "util/util.h"
 #include "util/trace.h"
@@ -956,6 +959,40 @@ static void test_nary_probe() {
     Z3_del_context(ctx);
 }
 
+// Optimum of a WCNF problem, or -1 if it is not sat.
+static rational wcnf_optimum(char const* text) {
+    ast_manager m;
+    reg_decl_plugins(m);
+    opt::context opt(m);
+    unsigned_vector handles;
+    std::istringstream in(text);
+    parse_wcnf(opt, in, handles);
+    expr_ref_vector asms(m);
+    if (opt.optimize(asms) != l_true)
+        return rational::minus_one();
+    rational r;
+    bool is_int;
+    arith_util a(m);
+    expr_ref lo = opt.get_lower(handles[0]);
+    ENSURE(a.is_numeral(lo, r, is_int));
+    return r;
+}
+
+// WCNF weights and the top weight used to be read as 32-bit unsigned values
+// and wrapped (#11888).
+static void test_wcnf_large_weights() {
+    // weight 2^32 + 1 was read as 1, so violating it looked cheaper than 10
+    ENSURE(wcnf_optimum("p wcnf 1 2 100000000000\n10 1 0\n4294967297 -1 0\n") == rational(10));
+    ENSURE(wcnf_optimum("10 1 0\n4294967297 -1 0\n") == rational(10));
+    // a top of 2^32 + 1 was read as 1, so both clauses became hard (unsat)
+    ENSURE(wcnf_optimum("p wcnf 1 2 4294967297\n10 1 0\n5 -1 0\n") == rational(5));
+    // without a top, large weights are soft
+    ENSURE(wcnf_optimum("4294967295 1 0\n3 -1 0\n") == rational(3));
+    // small weights are unchanged
+    ENSURE(wcnf_optimum("p wcnf 1 2 100\n10 1 0\n5 -1 0\n") == rational(5));
+    ENSURE(wcnf_optimum("p wcnf 1 2 100\n100 1 0\n5 -1 0\n") == rational(5));
+}
+
 void tst_api() {
     test_eq2bv_recursive_definitions();
     test_dt2bv_under_qf_dt();
@@ -979,6 +1016,7 @@ void tst_api() {
     test_apply_result_nonempty_subgoal_bounds();
     test_query_constructor_num_fields();
     test_zero_frequency_params();
+    test_wcnf_large_weights();
     test_nary_probe();
 }
 

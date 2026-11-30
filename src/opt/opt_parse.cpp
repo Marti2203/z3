@@ -62,6 +62,7 @@ public:
     bool parse_token(char const* token);
     int parse_int();
     unsigned parse_unsigned();
+    bool parse_weight(rational& w);
 };
 
 
@@ -87,6 +88,20 @@ unsigned opt_stream_buffer::parse_unsigned() {
         next();
     }
     return val;
+}
+
+// WCNF weights, including the top weight, may exceed 32 bits. Returns false
+// if no digits follow on the current line.
+bool opt_stream_buffer::parse_weight(rational& w) {
+    skip_space();
+    if (ch() < '0' || ch() > '9')
+        return false;
+    w = rational::zero();
+    while (ch() >= '0' && ch() <= '9') {
+        w = w * rational(10) + rational(ch() - '0');
+        next();
+    }
+    return true;
 }
 
 int opt_stream_buffer::parse_int() {
@@ -119,10 +134,11 @@ class wcnf {
     opt_stream_buffer& in;
     unsigned_vector& m_handles;
 
-    app_ref read_clause(unsigned& weight) {
+    app_ref read_clause(rational& weight) {
         int     parsed_lit;
         int     var;    
-        weight = in.parse_unsigned();
+        if (!in.parse_weight(weight))
+            weight = rational::zero();
         app_ref result(m), p(m);
         expr_ref_vector ors(m);
         while (true) { 
@@ -157,11 +173,11 @@ class wcnf {
         return result;
     }
     
-    void parse_spec(unsigned& num_vars, unsigned& num_clauses, unsigned& max_weight) {
+    void parse_spec(unsigned& num_vars, unsigned& num_clauses, bool& has_top, rational& top) {
         in.parse_token("wcnf");
         num_vars = in.parse_unsigned();
         num_clauses = in.parse_unsigned();
-        max_weight = in.parse_unsigned();
+        has_top = in.parse_weight(top);
     }
 
 public:
@@ -171,7 +187,9 @@ public:
     }
     
     void parse() {
-        unsigned num_vars = 0, num_clauses = 0, max_weight = UINT_MAX;
+        unsigned num_vars = 0, num_clauses = 0;
+        bool has_top = false;
+        rational top;
         while (true) {
             in.skip_whitespace();
             if (in.eof()) {
@@ -182,7 +200,7 @@ public:
             }
             else if (*in == 'p') {
                 ++in;
-                parse_spec(num_vars, num_clauses, max_weight);
+                parse_spec(num_vars, num_clauses, has_top, top);
             }
             else if (*in == 'h') {
                 in.next();                
@@ -190,13 +208,13 @@ public:
                 opt.add_hard_constraint(cls);
             }
             else {
-                unsigned weight = 0;
+                rational weight;
                 app_ref cls = read_clause(weight);
-                if (weight >= max_weight) {
+                if (has_top && weight >= top) {
                     opt.add_hard_constraint(cls);
                 }
                 else {
-                    unsigned id = opt.add_soft_constraint(cls, rational(weight), symbol::null);
+                    unsigned id = opt.add_soft_constraint(cls, weight, symbol::null);
                     if (m_handles.empty()) {
                         m_handles.push_back(id);
                     }
