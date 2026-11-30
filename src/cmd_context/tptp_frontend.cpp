@@ -6,6 +6,7 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <algorithm>
 #include <unordered_set>
 
 #include "util/error_codes.h"
@@ -400,6 +401,9 @@ class tptp_parser {
     };
     implicit_var_scope* m_implicit_scope = nullptr;
     std::unordered_set<std::string> m_seen_files;
+    // Formula names selected by the innermost include('file', [names]) being
+    // parsed, or nullptr when every formula is included.
+    std::unordered_set<std::string> const* m_include_selection = nullptr;
 
     // Table-driven operator dispatch
     using op_builder = std::function<expr_ref(expr_ref_vector const&)>;
@@ -2419,9 +2423,18 @@ class tptp_parser {
     void parse_include(std::string const& curr_file) {
         expect(token_kind::lparen, "'('");
         std::string file = parse_name();
+        std::unordered_set<std::string> selection;
+        bool has_selection = false;
         if (accept(token_kind::comma)) {
             if (accept(token_kind::lbrack)) {
-                skip_balanced(token_kind::lbrack, token_kind::rbrack);
+                // only the named formulas of the file are included
+                has_selection = true;
+                if (!is(token_kind::rbrack)) {
+                    do {
+                        selection.insert(parse_name());
+                    } while (accept(token_kind::comma));
+                }
+                expect(token_kind::rbrack, "']'");
             }
             else {
                 skip_annotations_until_rparen();
@@ -2429,7 +2442,28 @@ class tptp_parser {
         }
         expect(token_kind::rparen, "')'");
         expect(token_kind::dot, "'.'");
-        parse_file(resolve_include(curr_file, file));
+        std::string path = resolve_include(curr_file, file);
+        if (!has_selection) {
+            // a nested include without its own selection keeps the enclosing one
+            parse_file(path);
+            return;
+        }
+        // the same file may be included again with other names
+        std::vector<std::string> names(selection.begin(), selection.end());
+        std::sort(names.begin(), names.end());
+        std::string key = path;
+        for (auto const& n : names)
+            key += '\0' + n;
+        auto const* saved = m_include_selection;
+        m_include_selection = &selection;
+        try {
+            parse_file(path, key);
+        }
+        catch (...) {
+            m_include_selection = saved;
+            throw;
+        }
+        m_include_selection = saved;
     }
 
     // Grammar: <annotated_formula>  ::= <tff_annotated> | <thf_annotated> | <fof_annotated> | <cnf_annotated>
@@ -2445,6 +2479,15 @@ class tptp_parser {
         expect(token_kind::comma, "','");
         std::string role = to_lower(parse_name());
         expect(token_kind::comma, "','");
+
+        if (m_include_selection && role != "type" && !m_include_selection->count(formula_name)) {
+            // not selected by the enclosing include; type declarations are kept
+            // so that the selected formulas still type-check
+            skip_annotations_until_rparen();
+            expect(token_kind::rparen, "')'");
+            expect(token_kind::dot, "'.'");
+            return;
+        }
 
         if (role == "type") {
             try {
@@ -2815,7 +2858,11 @@ public:
     }
 
     void parse_file(std::string const& filename) {
-        if (!m_seen_files.insert(filename).second) return;
+        parse_file(filename, filename);
+    }
+
+    void parse_file(std::string const& filename, std::string const& key) {
+        if (!m_seen_files.insert(key).second) return;
         std::ifstream in(filename);
         if (in.fail()) {
             std::ostringstream out;

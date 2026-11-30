@@ -2,6 +2,9 @@
 #include <vector>
 #include <iostream>
 #include <sstream>
+#include <cstdio>
+#include <fstream>
+#include <filesystem>
 #include "util/debug.h"
 #include "util/error_codes.h"
 #include "cmd_context/tptp_frontend.h"
@@ -167,6 +170,25 @@ thf(real_infinite,conjecture,infinite @ real @ (univ @ real)).)",
         std::string out = run_tptp(c.input);
         std::cout << c.name << " status: " << c.expected_status << " out: " << out << "\n";
         ENSURE(out.find(c.expected_status) != std::string::npos);
+    }
+
+    // include('file', [names]) includes only the named formulas (#11895).
+    {
+        std::string ax = (std::filesystem::temp_directory_path() / "z3_tptp_include_selection.ax").string();
+        {
+            std::ofstream f(ax);
+            f << "fof(a, axiom, p).\nfof(b, axiom, q).\n";
+        }
+        auto with_include = [&](char const* selection) {
+            std::string input = "include('" + ax + "'" + selection + ").\nfof(c, conjecture, q).\n";
+            return run_tptp(input.c_str());
+        };
+        ENSURE(with_include("").find("% SZS status Theorem") != std::string::npos);
+        ENSURE(with_include(", [b]").find("% SZS status Theorem") != std::string::npos);
+        ENSURE(with_include(", [a, b]").find("% SZS status Theorem") != std::string::npos);
+        ENSURE(with_include(", [a]").find("% SZS status CounterSatisfiable") != std::string::npos);
+        ENSURE(with_include(", []").find("% SZS status CounterSatisfiable") != std::string::npos);
+        std::remove(ax.c_str());
     }
 
     std::string out, err;
