@@ -956,6 +956,28 @@ static void test_nary_probe() {
     Z3_del_context(ctx);
 }
 
+// Ordering terms over a user sort named like a builtin sort (here Real) used
+// to reach UNREACHABLE in ast_lt and exit the process (#11892).
+static void test_lt_same_sort_name() {
+    Z3_config cfg = Z3_mk_config();
+    Z3_context ctx = Z3_mk_context(cfg);
+    Z3_del_config(cfg);
+
+    Z3_sort b = Z3_mk_bool_sort(ctx);
+    Z3_sort real = Z3_mk_real_sort(ctx);
+    Z3_sort user = Z3_mk_uninterpreted_sort(ctx, Z3_mk_string_symbol(ctx, "Real"));
+    ENSURE(real != user);
+    Z3_symbol p = Z3_mk_string_symbol(ctx, "p");
+    Z3_ast x = Z3_mk_const(ctx, Z3_mk_string_symbol(ctx, "x"), real);
+    Z3_ast y = Z3_mk_const(ctx, Z3_mk_string_symbol(ctx, "y"), user);
+    Z3_ast px = Z3_mk_app(ctx, Z3_mk_func_decl(ctx, p, 1, &real, b), 1, &x);
+    Z3_ast py = Z3_mk_app(ctx, Z3_mk_func_decl(ctx, p, 1, &user, b), 1, &y);
+    Z3_ast args[2] = { py, px };
+    Z3_ast r = Z3_simplify(ctx, Z3_mk_or(ctx, 2, args));
+    ENSURE(r != nullptr && Z3_get_error_code(ctx) == Z3_OK);
+    Z3_del_context(ctx);
+}
+
 void tst_api() {
     test_eq2bv_recursive_definitions();
     test_dt2bv_under_qf_dt();
@@ -979,6 +1001,7 @@ void tst_api() {
     test_apply_result_nonempty_subgoal_bounds();
     test_query_constructor_num_fields();
     test_zero_frequency_params();
+    test_lt_same_sort_name();
     test_nary_probe();
 }
 
